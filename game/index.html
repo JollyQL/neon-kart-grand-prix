@@ -8,9 +8,9 @@
   html,body{margin:0;padding:0;background:#10142e;height:100%;overflow:hidden;
     font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
   #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-    background:radial-gradient(1200px 700px at 50% 30%,#2a2f63,#10142e 70%)}
+    background:radial-gradient(1200px 700px at 50% 30%,#2a1052,#07031f 72%)}
   canvas{width:min(100vw,177.78vh);height:min(56.25vw,100vh);display:block;
-    box-shadow:0 24px 80px rgba(0,0,0,.55);border-radius:6px;background:#79c7f2}
+    box-shadow:0 24px 80px rgba(0,0,0,.7),0 0 60px rgba(255,46,158,.25);border-radius:6px;background:#0b0620}
 </style>
 </head>
 <body>
@@ -18,8 +18,10 @@
 <script>
 'use strict';
 /* Neon Kart Grand Prix — a pseudo-3D kart racer in one file.
-   Race 11 rival karts over 3 laps of a seaside circuit: grab item boxes,
-   drift the bends for mini-turbos, collect coins, and cross the line first.
+   Race 11 rival karts over 3 laps of a midnight neon circuit under a lit
+   skyline and fireworks: grab item boxes, drift the bends for mini-turbos,
+   chain drift combos, draft rivals for slipstream bursts, collect coins,
+   and cross the line first.
    Controls: arrows / WASD drive, SHIFT drift, SPACE use item, M mute,
    ENTER start / restart. Everything is drawn with canvas paths — no assets. */
 const cv = document.getElementById('game');
@@ -99,7 +101,7 @@ function buildTrack() {
 function findSegment(z) {
   return segments[Math.floor(z / SEG) % segments.length];
 }
-const SCENERY = ['pine','pine','palm','pine','sign','rock','palm','pine','lamp','pine','flower','palm'];
+const SCENERY = ['pine','palm','pine','sign','palm','rock','pine','lamp','palm','flower','pine','palm'];
 function decorate() {
   // deterministic pseudo-random so every load (and screenshot) matches
   let seed = 1234567;
@@ -118,6 +120,11 @@ function decorate() {
     segments[n].sprites.push({ kind: 'stand', offset: 3.4, scale: 2.2 });
   }
   segments[4].sprites.push({ kind: 'gantry', offset: 0, scale: 1 });
+  // neon billboards and floodlight pylons all round the circuit
+  for (let n = 20; n < segments.length; n += 34)
+    segments[n].sprites.push({ kind: 'billboard', offset: (Math.floor(n / 34) % 2 ? -2.55 : 2.55), scale: 1.15 });
+  for (let n = 12; n < segments.length; n += 22)
+    segments[n].sprites.push({ kind: 'pylon', offset: (Math.floor(n / 22) % 2 ? -1.6 : 1.6), scale: 1 });
   // item boxes in rows of three, coins in arcs
   for (let base = 90; base < segments.length - 40; base += 130) {
     for (const off of [-0.55, 0, 0.55])
@@ -151,7 +158,8 @@ const G = {
   position: 0, playerX: 0, speed: 0, steerVis: 0, bounce: 0,
   lap: 1, lapStart: 0, lapTimes: [], bestLap: Infinity,
   item: null, itemRoulette: 0, boost: 0, star: 0, shield: 0, spin: 0,
-  drift: 0, driftDir: 0, coins: 0, finishedAt: 0, finalPos: 0,
+  drift: 0, driftDir: 0, combo: 0, comboT: 0, slip: 0, slipName: '',
+  fireworks: 0, shot: null, coins: 0, finishedAt: 0, finalPos: 0,
   skyOff: 0, hillOff: 0, shake: 0, msg: '', msgT: 0, muted: false,
   rivals: [], slicks: [], particles: [], keys: {}
 };
@@ -161,7 +169,8 @@ function resetRace() {
   G.position = 0; G.playerX = 0.35; G.speed = 0; G.steerVis = 0;
   G.lap = 1; G.lapStart = 0; G.lapTimes = []; G.bestLap = Infinity;
   G.item = null; G.itemRoulette = 0; G.boost = 0; G.star = 0; G.shield = 0;
-  G.spin = 0; G.drift = 0; G.coins = 0; G.finishedAt = 0; G.finalPos = 0;
+  G.spin = 0; G.drift = 0; G.combo = 0; G.comboT = 0; G.slip = 0; G.slipName = '';
+  G.fireworks = 0; G.shot = null; G.coins = 0; G.finishedAt = 0; G.finalPos = 0;
   G.banner = ''; G.bannerT = 0; G.msg = ''; G.msgT = 0; G.slicks = []; G.particles = [];
   G.rivals = RIVALS.map((r, i) => ({
     name: r[0], body: r[1], trim: r[2],
@@ -221,6 +230,12 @@ function useItem() {
 }
 function update(dt) {
   G.time += dt;
+  if (G.shot) {                       // screenshot pose: freeze the race, keep it alive
+    if (G.drift > 0) spawnSparks();
+    updateParticles(dt);
+    return;
+  }
+  if (G.comboT > 0) { G.comboT -= dt; if (G.comboT <= 0) G.combo = 0; }
   if (G.bannerT > 0) G.bannerT -= dt;
   if (G.msgT > 0) G.msgT -= dt;
   const playerSeg = findSegment(G.position + PLAYER_Z);
@@ -251,9 +266,12 @@ function update(dt) {
     G.playerX = clamp(G.playerX + dx * steer * 1.25, -2.4, 2.4);
     spawnSparks();
   } else {
-    if (G.drift > 0.55 && racing) {           // release = mini-turbo
-      G.boost = Math.max(G.boost, G.drift > 1.4 ? 1.5 : 0.8);
-      showMsg(G.drift > 1.4 ? 'Super mini-turbo!' : 'Mini-turbo!');
+    if (G.drift > 0.55 && racing) {           // release = mini-turbo, chained = combo
+      G.combo = G.comboT > 0 ? G.combo + 1 : 1;
+      G.comboT = 4.5;
+      G.boost = Math.max(G.boost, (G.drift > 1.4 ? 1.5 : 0.8) + Math.min(G.combo - 1, 3) * 0.15);
+      showMsg((G.drift > 1.4 ? 'Super mini-turbo!' : 'Mini-turbo!') +
+              (G.combo > 1 ? '  Drift combo ×' + G.combo : ''));
       beep(740, 0.25, 'sawtooth', 0.09);
     }
     G.drift = 0;
@@ -330,7 +348,7 @@ function update(dt) {
       }
     }
     for (const sp of playerSeg.sprites) {
-      if (sp.kind === 'gantry' || sp.kind === 'balloon') continue;
+      if (sp.kind === 'gantry' || sp.kind === 'balloon' || sp.kind === 'billboard' || sp.kind === 'pylon') continue;
       if (overlap(G.playerX, 0.55, sp.offset, 0.7, 0.9) && G.speed > MAX_SPEED * 0.12) {
         if (G.star > 0) { /* smash through */ }
         else { G.speed = MAX_SPEED * 0.12; G.shake = 6; beep(140, 0.2, 'square', 0.1); }
@@ -373,6 +391,29 @@ function update(dt) {
   for (const s of G.slicks) s.life -= dt;
   G.slicks = G.slicks.filter(s => s.life > 0);
 
+  /* slipstream: sit in a rival's wake to charge a burst */
+  if (racing) {
+    let draft = null, bestGap = 1e9;
+    for (const r of G.rivals) {
+      const gap = rivalProgress(r) - pp;
+      if (gap > 250 && gap < 2800 && Math.abs(r.offset - G.playerX) < 0.38 && gap < bestGap) {
+        draft = r; bestGap = gap;
+      }
+    }
+    if (draft && speedPct > 0.45) {
+      G.slipName = draft.name;
+      G.slip = Math.min(1, G.slip + dt / 1.6);
+      if (G.slip >= 1) {
+        G.slip = 0; G.boost = Math.max(G.boost, 1.1);
+        showMsg('Slipstream burst past ' + draft.name + '!');
+        beep(920, 0.3, 'sawtooth', 0.09);
+      }
+    } else {
+      G.slip = Math.max(0, G.slip - dt * 0.5);
+      if (G.slip === 0) G.slipName = '';
+    }
+  }
+
   /* player vs rival contact */
   if (racing) {
     for (const r of playerSeg.karts) {
@@ -404,7 +445,8 @@ function finishRace() {
 function spawnSparks() {
   const colors = G.drift > 1.4 ? ['#ff9f1c', '#ffd23f'] : ['#7ee8fa', '#ffffff'];
   for (let i = 0; i < 3; i++)
-    G.particles.push({ x: W / 2 + (Math.random() - 0.5) * 190, y: H - 88 + Math.random() * 16,
+    G.particles.push({ x: W / 2 + (Math.random() < 0.5 ? -1 : 1) * (95 + Math.random() * 75),
+      y: H - 54 + Math.random() * 14,
       vx: (Math.random() - 0.5) * 260 - G.driftDir * 130, vy: -40 - Math.random() * 90,
       life: 0.4 + Math.random() * 0.25, color: colors[i % 2], size: 3 + Math.random() * 4 });
 }
@@ -415,11 +457,11 @@ function updateParticles(dt) {
 
 /* ---------------- rendering ---------------- */
 const COLORS = {
-  skyTop: '#3d8fe0', skyMid: '#79c7f2', skyBot: '#cdeffd',
-  light: { road: '#5b6472', grass: '#57b84c', rumble: '#f4f6f8', lane: '#ffffff' },
-  dark:  { road: '#535b68', grass: '#4cab43', rumble: '#e63b4e', lane: null },
-  start: { road: '#5b6472', grass: '#57b84c', rumble: '#26324d', lane: '#ffffff' },
-  finish:{ road: '#454c59', grass: '#4cab43', rumble: '#26324d', lane: null }
+  skyTop: '#07031f', skyMid: '#1b0f4b', skyBot: '#4a1160',
+  light: { road: '#272741', grass: '#17264f', rumble: '#00d5f2', lane: '#b8f6ff' },
+  dark:  { road: '#202036', grass: '#111b3d', rumble: '#e91e8c', lane: '#6a5aa8' },
+  start: { road: '#272741', grass: '#17264f', rumble: '#0d0a2e', lane: '#b8f6ff' },
+  finish:{ road: '#1c1c30', grass: '#111b3d', rumble: '#0d0a2e', lane: null }
 };
 function poly(x1, y1, x2, y2, x3, y3, x4, y4, color) {
   ctx.fillStyle = color;
@@ -436,32 +478,112 @@ function project(p, camX, camY, camZ) {
   p.screen.y = Math.round(H / 2 - p.screen.scale * p.camera.y * H / 2);
   p.screen.w = Math.round(p.screen.scale * 2100 * W / 2);   // road half-width 2100
 }
+function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 function renderBackground() {
-  const g = ctx.createLinearGradient(0, 0, 0, H * 0.62);
-  g.addColorStop(0, COLORS.skyTop); g.addColorStop(0.55, COLORS.skyMid); g.addColorStop(1, COLORS.skyBot);
+  const g = ctx.createLinearGradient(0, 0, 0, H * 0.66);
+  g.addColorStop(0, COLORS.skyTop); g.addColorStop(0.45, COLORS.skyMid);
+  g.addColorStop(0.8, COLORS.skyBot); g.addColorStop(1, '#7a1a5e');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  // sun with rays
-  const sx = W * 0.82, sy = 96;
-  ctx.save(); ctx.translate(sx, sy); ctx.rotate(G.time * 0.05);
-  ctx.fillStyle = 'rgba(255,214,64,0.35)';
-  for (let i = 0; i < 12; i++) { ctx.rotate(TAU / 12); ctx.fillRect(52, -7, 34, 14); }
-  ctx.restore();
-  ctx.fillStyle = '#ffd640'; ctx.beginPath(); ctx.arc(sx, sy, 46, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#ffe98a'; ctx.beginPath(); ctx.arc(sx, sy, 36, 0, TAU); ctx.fill();
-  // clouds (parallax)
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  for (let i = 0; i < 9; i++) {
-    const cx = ((i * 347 - G.skyOff * 900) % (W + 360) + W + 360) % (W + 360) - 180;
-    const cy = 42 + (i * 53) % 150, s = 0.7 + (i % 3) * 0.35;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 34 * s, 0, TAU); ctx.arc(cx + 36 * s, cy + 6 * s, 26 * s, 0, TAU);
-    ctx.arc(cx - 38 * s, cy + 8 * s, 24 * s, 0, TAU); ctx.arc(cx + 4 * s, cy - 14 * s, 26 * s, 0, TAU);
-    ctx.fill();
+  // stars (parallax, twinkling)
+  for (let i = 0; i < 150; i++) {
+    const sx = ((hash(i) * (W + 200) - G.skyOff * 140) % (W + 200) + W + 200) % (W + 200) - 100;
+    const sy = hash(i + 999) * H * 0.48;
+    ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(G.time * 1.6 + i * 1.7));
+    ctx.fillStyle = i % 9 === 0 ? '#aef7ff' : '#ffffff';
+    ctx.beginPath(); ctx.arc(sx, sy, 0.8 + hash(i + 55) * 1.5, 0, TAU); ctx.fill();
   }
-  // distant mountains + hills (parallax)
-  ridge(H * 0.52, 120, '#7d9fd6', G.hillOff * 260, 0.9);
-  ridge(H * 0.56, 84, '#4f9e63', G.hillOff * 620, 1.7);
-  ridge(H * 0.60, 52, '#3d8f4f', G.hillOff * 1150, 2.9);
+  ctx.globalAlpha = 1;
+  // moon with halo
+  const mx = W * 0.825, my = 88;
+  const halo = ctx.createRadialGradient(mx, my, 30, mx, my, 130);
+  halo.addColorStop(0, 'rgba(220,225,255,0.5)'); halo.addColorStop(1, 'rgba(220,225,255,0)');
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(mx, my, 130, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#f6f1ff'; ctx.beginPath(); ctx.arc(mx, my, 38, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(190,185,225,0.55)';
+  for (const c of [[-12, -8, 8], [14, 10, 6], [4, -20, 5], [-20, 14, 5]]) {
+    ctx.beginPath(); ctx.arc(mx + c[0], my + c[1], c[2], 0, TAU); ctx.fill();
+  }
+  // searchlight beams sweeping from the circuit
+  for (const side of [0, 1]) {
+    const bx = side ? W * 0.9 : W * 0.1, by = H * 0.62;
+    const ang = -Math.PI / 2 + Math.sin(G.time * 0.4 + side * 2.4) * 0.55 + (side ? -0.25 : 0.25);
+    const ex = bx + Math.cos(ang) * 560, ey = by + Math.sin(ang) * 560;
+    const beam = ctx.createLinearGradient(bx, by, ex, ey);
+    beam.addColorStop(0, side ? 'rgba(255,46,158,0.20)' : 'rgba(0,229,255,0.20)');
+    beam.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath(); ctx.moveTo(bx, by);
+    ctx.lineTo(ex + Math.cos(ang + 1.57) * 46, ey + Math.sin(ang + 1.57) * 46);
+    ctx.lineTo(ex - Math.cos(ang + 1.57) * 46, ey - Math.sin(ang + 1.57) * 46);
+    ctx.closePath(); ctx.fill();
+  }
+  // distant ridge silhouettes
+  ridge(H * 0.585, 96, '#2a1454', G.hillOff * 240, 0.9);
+  ridge(H * 0.615, 58, '#1d0c40', G.hillOff * 560, 1.7);
+  // neon city skyline, two parallax layers with lit windows
+  skyline(H * 0.63, 0.62, '#1a0d42', G.hillOff * 420, 11);
+  skyline(H * 0.655, 1.0, '#0e0630', G.hillOff * 900, 47);
+  // fireworks bursts over the skyline
+  const bursts = G.fireworks > 0 ? 6 : 3;
+  const fwCols = ['#ff2e9e', '#00e5ff', '#ffd23f', '#7CFC9A', '#ff7a45', '#b388ff'];
+  for (let i = 0; i < bursts; i++) {
+    const period = 3.1 + i * 0.63;
+    const phase = ((G.time + i * 1.37) % period) / period;
+    if (phase > 0.82) continue;
+    const cx = (0.1 + 0.8 * hash(i * 7 + 3)) * W, cy = 76 + hash(i * 13 + 5) * 168;
+    const R = 18 + phase * 118, alpha = 1 - phase / 0.82;
+    ctx.strokeStyle = fwCols[i % fwCols.length];
+    ctx.fillStyle = fwCols[i % fwCols.length];
+    ctx.globalAlpha = alpha; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    for (let k = 0; k < 26; k++) {
+      const a = k / 26 * TAU + i;
+      const r0 = R * 0.62, r1 = R * (0.9 + hash(i * 31 + k) * 0.25);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 + phase * phase * 26);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1 + phase * phase * 34);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1 + phase * phase * 34, 2.2, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = alpha * 0.8; ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(cx, cy + phase * phase * 30, 3.4 * (1 - phase) + 1, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // horizon glow where the city meets the circuit
+  const hg = ctx.createLinearGradient(0, H * 0.5, 0, H * 0.68);
+  hg.addColorStop(0, 'rgba(255,46,158,0)'); hg.addColorStop(0.75, 'rgba(255,46,158,0.16)');
+  hg.addColorStop(1, 'rgba(0,229,255,0.10)');
+  ctx.fillStyle = hg; ctx.fillRect(0, H * 0.5, W, H * 0.18);
+}
+function skyline(baseY, scale, color, off, seed) {
+  const span = W + 240;
+  for (let i = 0; i < 34; i++) {
+    const bw = (36 + hash(seed + i * 3) * 58) * scale;
+    const bh = (52 + hash(seed + i * 7) * 196) * scale;
+    const bx = ((i * 83 - off) % span + span) % span - 120;
+    ctx.fillStyle = color;
+    ctx.fillRect(bx, baseY - bh, bw, bh);
+    // neon roofline
+    ctx.fillStyle = ['rgba(0,229,255,0.75)', 'rgba(255,46,158,0.75)', 'rgba(255,210,63,0.7)'][i % 3];
+    ctx.fillRect(bx, baseY - bh, bw, 2.4);
+    if (hash(seed + i * 11) > 0.62) {           // antenna + blinking beacon
+      ctx.fillStyle = color; ctx.fillRect(bx + bw / 2 - 1.2, baseY - bh - 22 * scale, 2.4, 22 * scale);
+      if (Math.sin(G.time * 2.6 + i * 2.1) > 0.1) {
+        ctx.fillStyle = '#ff3355';
+        ctx.beginPath(); ctx.arc(bx + bw / 2, baseY - bh - 24 * scale, 2.8, 0, TAU); ctx.fill();
+      }
+    }
+    // lit windows
+    const cols = Math.max(2, Math.floor(bw / 13)), rows = Math.max(2, Math.floor(bh / 17));
+    for (let cxI = 0; cxI < cols; cxI++)
+      for (let ry = 0; ry < rows; ry++) {
+        const hsh = hash(seed * 100 + i * 131 + cxI * 17 + ry * 7);
+        if (hsh < 0.52) continue;
+        ctx.fillStyle = hsh > 0.88 ? 'rgba(0,229,255,0.9)' : hsh > 0.78 ? 'rgba(255,111,181,0.9)' : 'rgba(255,214,120,0.88)';
+        ctx.fillRect(bx + 5 + cxI * (bw - 9) / cols, baseY - bh + 8 + ry * (bh - 14) / rows, 4.2, 6);
+      }
+  }
 }
 function ridge(baseY, amp, color, off, freq) {
   ctx.fillStyle = color;
@@ -481,6 +603,12 @@ function renderSegment(x, y, width, lanes, seg) {
   poly(x - p1.w - r1, p1.y, x - p1.w, p1.y, x2of(seg) - p2.w, p2.y, x2of(seg) - p2.w - r2, p2.y, c.rumble);
   poly(x + p1.w + r1, p1.y, x + p1.w, p1.y, x2of(seg) + p2.w, p2.y, x2of(seg) + p2.w + r2, p2.y, c.rumble);
   poly(x - p1.w, p1.y, x + p1.w, p1.y, x2of(seg) + p2.w, p2.y, x2of(seg) - p2.w, p2.y, c.road);
+  // glowing neon edge strips: cyan left, magenta right
+  const ew1 = Math.max(1, p1.w * 0.022), ew2 = Math.max(1, p2.w * 0.022);
+  poly(x - p1.w, p1.y, x - p1.w + ew1 * 3.2, p1.y, x2of(seg) - p2.w + ew2 * 3.2, p2.y, x2of(seg) - p2.w, p2.y, 'rgba(0,229,255,0.16)');
+  poly(x + p1.w - ew1 * 3.2, p1.y, x + p1.w, p1.y, x2of(seg) + p2.w, p2.y, x2of(seg) + p2.w - ew2 * 3.2, p2.y, 'rgba(255,46,158,0.16)');
+  poly(x - p1.w, p1.y, x - p1.w + ew1, p1.y, x2of(seg) - p2.w + ew2, p2.y, x2of(seg) - p2.w, p2.y, '#00e5ff');
+  poly(x + p1.w - ew1, p1.y, x + p1.w, p1.y, x2of(seg) + p2.w, p2.y, x2of(seg) + p2.w - ew2, p2.y, '#ff2e9e');
   if (seg.color === 'finish' || seg.index === RUMBLE) {   // chequered start/finish band
     const cols = 10;
     for (let i = 0; i < cols; i++) {
@@ -533,7 +661,7 @@ function renderRoad() {
     for (const s of G.slicks) if (findSegment(s.z) === seg) renderSlick(seg, s);
     for (const r of seg.karts) renderRival(seg, r);
     if (seg.fog > 0.02) {
-      ctx.fillStyle = 'rgba(205,239,253,' + (seg.fog * 0.34).toFixed(3) + ')';
+      ctx.fillStyle = 'rgba(46,18,96,' + (seg.fog * 0.42).toFixed(3) + ')';
       ctx.fillRect(0, seg.p2.screen.y, W, seg.p1.screen.y - seg.p2.screen.y);
     }
   }
@@ -549,105 +677,182 @@ function renderSprite(seg, sp) {
   const s = p.scale * W / 2 * sp.scale;         // pixels per world unit-ish
   if (p.y > p.clip + 4 && sp.kind !== 'balloon') return;
   ctx.save(); ctx.translate(p.x, p.y);
+  const neon = ['#00e5ff', '#ff2e9e', '#ffd23f', '#7CFC9A'][seg.index % 4];
   if (sp.kind === 'pine') {
     const h = 1530 * s;
-    ctx.fillStyle = '#7a4a21'; ctx.fillRect(-h * 0.045, -h * 0.22, h * 0.09, h * 0.22);
+    ctx.fillStyle = '#1a1030'; ctx.fillRect(-h * 0.045, -h * 0.22, h * 0.09, h * 0.22);
     for (let i = 0; i < 3; i++) {
       const w = h * (0.52 - i * 0.13), y0 = -h * (0.16 + i * 0.27);
-      ctx.fillStyle = ['#1e7a3c', '#25964a', '#2fb457'][i];
+      ctx.fillStyle = ['#0a2e33', '#0d3a3a', '#114a40'][i];
       ctx.beginPath(); ctx.moveTo(-w / 2, y0); ctx.lineTo(w / 2, y0); ctx.lineTo(0, y0 - h * 0.42);
       ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,229,255,0.5)'; ctx.lineWidth = Math.max(1, h * 0.011);
+      ctx.beginPath(); ctx.moveTo(0, y0 - h * 0.42); ctx.lineTo(w / 2, y0); ctx.stroke();
     }
+    ctx.fillStyle = neon; ctx.beginPath(); ctx.arc(0, -h * 0.99, Math.max(1.4, h * 0.02), 0, TAU); ctx.fill();
   } else if (sp.kind === 'palm') {
     const h = 1394 * s;
-    ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = Math.max(2, h * 0.07);
+    ctx.strokeStyle = '#241536'; ctx.lineWidth = Math.max(2, h * 0.07);
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(h * 0.12, -h * 0.55, h * 0.3, -h * 0.92); ctx.stroke();
-    ctx.strokeStyle = '#2fb457'; ctx.lineWidth = Math.max(2, h * 0.045);
-    for (let i = 0; i < 6; i++) {
-      const a = -0.3 - i * 0.5;
-      ctx.beginPath(); ctx.moveTo(h * 0.3, -h * 0.92);
-      ctx.quadraticCurveTo(h * 0.3 + Math.cos(a) * h * 0.34, -h * 0.92 + Math.sin(a) * h * 0.3 - h * 0.12,
-                           h * 0.3 + Math.cos(a) * h * 0.52, -h * 0.92 + Math.sin(a) * h * 0.44 + h * 0.1);
-      ctx.stroke();
+    for (const pass of [0, 1]) {
+      ctx.strokeStyle = pass ? '#0f4d3f' : 'rgba(255,46,158,0.55)';
+      ctx.lineWidth = Math.max(2, h * (pass ? 0.045 : 0.06));
+      for (let i = 0; i < 6; i++) {
+        const a = -0.3 - i * 0.5, dy = pass ? 0 : -h * 0.018;
+        ctx.beginPath(); ctx.moveTo(h * 0.3, -h * 0.92 + dy);
+        ctx.quadraticCurveTo(h * 0.3 + Math.cos(a) * h * 0.34, -h * 0.92 + Math.sin(a) * h * 0.3 - h * 0.12 + dy,
+                             h * 0.3 + Math.cos(a) * h * 0.52, -h * 0.92 + Math.sin(a) * h * 0.44 + h * 0.1 + dy);
+        ctx.stroke();
+      }
     }
-    ctx.fillStyle = '#f5c518';
-    ctx.beginPath(); ctx.arc(h * 0.27, -h * 0.88, h * 0.05, 0, TAU); ctx.arc(h * 0.35, -h * 0.87, h * 0.045, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ff2e9e';
+    ctx.beginPath(); ctx.arc(h * 0.27, -h * 0.88, h * 0.045, 0, TAU); ctx.arc(h * 0.35, -h * 0.87, h * 0.04, 0, TAU); ctx.fill();
   } else if (sp.kind === 'sign') {
     const h = 884 * s;
-    ctx.fillStyle = '#5b6b82'; ctx.fillRect(-h * 0.03, -h * 0.72, h * 0.06, h * 0.72);
-    ctx.fillStyle = '#e63b4e'; roundRect(-h * 0.34, -h, h * 0.68, h * 0.34, h * 0.06); ctx.fill();
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold ' + Math.max(6, h * 0.2) + 'px Trebuchet MS';
-    ctx.textAlign = 'center'; ctx.fillText('KART', 0, -h * 0.77);
-  } else if (sp.kind === 'lamp') {
-    const h = 1292 * s;
-    ctx.fillStyle = '#39445a'; ctx.fillRect(-h * 0.025, -h, h * 0.05, h);
-    ctx.fillStyle = '#ffd640'; ctx.beginPath(); ctx.arc(0, -h, h * 0.09, 0, TAU); ctx.fill();
-    ctx.fillStyle = 'rgba(255,214,64,0.3)'; ctx.beginPath(); ctx.arc(0, -h, h * 0.17, 0, TAU); ctx.fill();
+    const words = ['NEON', 'TURBO', 'DRIFT', 'GP ★'];
+    ctx.fillStyle = '#1a1030'; ctx.fillRect(-h * 0.03, -h * 0.72, h * 0.06, h * 0.72);
+    ctx.fillStyle = '#160838'; roundRect(-h * 0.36, -h, h * 0.72, h * 0.36, h * 0.06); ctx.fill();
+    ctx.strokeStyle = neon; ctx.lineWidth = Math.max(1.6, h * 0.03);
+    ctx.shadowColor = neon; ctx.shadowBlur = h * 0.09;
+    roundRect(-h * 0.36, -h, h * 0.72, h * 0.36, h * 0.06); ctx.stroke();
+    ctx.fillStyle = neon; ctx.font = '900 ' + Math.max(6, h * 0.19) + 'px Trebuchet MS';
+    ctx.textAlign = 'center'; ctx.fillText(words[seg.index % 4], 0, -h * 0.755);
+    ctx.shadowBlur = 0;
+  } else if (sp.kind === 'billboard') {
+    const h = 1500 * s, w = h * 1.55;
+    const words = ['NEON GP', 'TURBO!', 'DRIFT ★', 'MIDNIGHT', 'BOOST!', 'KART GP'];
+    ctx.fillStyle = '#1a1030';
+    ctx.fillRect(-w * 0.34, -h * 0.42, h * 0.07, h * 0.42);
+    ctx.fillRect(w * 0.27, -h * 0.42, h * 0.07, h * 0.42);
+    const bg = ctx.createLinearGradient(0, -h, 0, -h * 0.4);
+    bg.addColorStop(0, '#2d0a63'); bg.addColorStop(1, '#12042e');
+    ctx.fillStyle = bg; roundRect(-w / 2, -h, w, h * 0.6, h * 0.05); ctx.fill();
+    ctx.strokeStyle = neon; ctx.lineWidth = Math.max(2, h * 0.028);
+    ctx.shadowColor = neon; ctx.shadowBlur = h * 0.1;
+    roundRect(-w / 2, -h, w, h * 0.6, h * 0.05); ctx.stroke();
+    ctx.fillStyle = neon; ctx.font = '900 ' + Math.max(8, h * 0.27) + 'px Trebuchet MS';
+    ctx.textAlign = 'center'; ctx.fillText(words[Math.floor(seg.index / 34) % words.length], 0, -h * 0.66);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#aef7ff'; ctx.font = 'bold ' + Math.max(6, h * 0.1) + 'px Trebuchet MS';
+    ctx.fillText('★ GRAND PRIX ★', 0, -h * 0.5);
+    for (let i = 0; i < 9; i++) {              // chasing bulbs along the base
+      ctx.fillStyle = (i + Math.floor(G.time * 4)) % 2 ? '#ffd23f' : neon;
+      ctx.beginPath(); ctx.arc(-w / 2 + (i + 0.5) * w / 9, -h * 0.425, Math.max(1.4, h * 0.018), 0, TAU); ctx.fill();
+    }
+  } else if (sp.kind === 'pylon' || sp.kind === 'lamp') {
+    const h = (sp.kind === 'pylon' ? 1750 : 1292) * s;
+    // light cone washing the track edge
+    const cone = ctx.createLinearGradient(0, -h, 0, 0);
+    cone.addColorStop(0, 'rgba(174,247,255,0.20)'); cone.addColorStop(1, 'rgba(174,247,255,0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath(); ctx.moveTo(-h * 0.1, -h); ctx.lineTo(h * 0.1, -h);
+    ctx.lineTo(h * 0.42, 0); ctx.lineTo(-h * 0.42, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#1a1030';
+    ctx.beginPath(); ctx.moveTo(-h * 0.035, 0); ctx.lineTo(h * 0.035, 0);
+    ctx.lineTo(h * 0.018, -h); ctx.lineTo(-h * 0.018, -h); ctx.closePath(); ctx.fill();
+    ctx.fillRect(-h * 0.17, -h * 1.06, h * 0.34, h * 0.09);
+    const glow = ctx.createRadialGradient(0, -h * 1.02, 2, 0, -h * 1.02, h * 0.3);
+    glow.addColorStop(0, 'rgba(220,250,255,0.85)'); glow.addColorStop(1, 'rgba(220,250,255,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, -h * 1.02, h * 0.3, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#eaffff';
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath(); ctx.arc(-h * 0.12 + i * h * 0.08, -h * 1.015, Math.max(1.6, h * 0.032), 0, TAU); ctx.fill();
+    }
   } else if (sp.kind === 'rock') {
     const h = 578 * s;
-    ctx.fillStyle = '#8d99ae';
+    ctx.fillStyle = '#2a2150';
     ctx.beginPath(); ctx.moveTo(-h * 0.6, 0); ctx.lineTo(-h * 0.3, -h * 0.55); ctx.lineTo(h * 0.15, -h * 0.8);
     ctx.lineTo(h * 0.55, -h * 0.35); ctx.lineTo(h * 0.62, 0); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#aeb9cc';
+    ctx.fillStyle = '#3d3173';
     ctx.beginPath(); ctx.moveTo(-h * 0.3, -h * 0.55); ctx.lineTo(h * 0.15, -h * 0.8); ctx.lineTo(h * 0.2, -h * 0.3);
     ctx.lineTo(-h * 0.1, -h * 0.25); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,229,255,0.55)'; ctx.lineWidth = Math.max(1, h * 0.02);
+    ctx.beginPath(); ctx.moveTo(-h * 0.3, -h * 0.55); ctx.lineTo(h * 0.15, -h * 0.8); ctx.lineTo(h * 0.55, -h * 0.35); ctx.stroke();
   } else if (sp.kind === 'flower') {
     const h = 340 * s;
-    const cols = ['#ff6fb5', '#ffd23f', '#ffffff', '#ff7a66'];
+    const cols = ['#ff2e9e', '#ffd23f', '#00e5ff', '#ff7a45'];
     for (let i = 0; i < 7; i++) {
       const fx = (i - 3) * h * 0.32, fy = -h * (0.4 + (i * 37 % 10) / 22);
-      ctx.strokeStyle = '#2e8b3e'; ctx.lineWidth = Math.max(1.5, h * 0.05);
+      ctx.strokeStyle = '#0f4d3f'; ctx.lineWidth = Math.max(1.5, h * 0.05);
       ctx.beginPath(); ctx.moveTo(fx, 0); ctx.lineTo(fx, fy); ctx.stroke();
       ctx.fillStyle = cols[i % 4];
+      ctx.shadowColor = cols[i % 4]; ctx.shadowBlur = h * 0.22;
       for (let p = 0; p < 5; p++) {
         ctx.beginPath();
         ctx.arc(fx + Math.cos(p / 5 * TAU) * h * 0.13, fy + Math.sin(p / 5 * TAU) * h * 0.13, h * 0.11, 0, TAU);
         ctx.fill();
       }
-      ctx.fillStyle = '#f5c518'; ctx.beginPath(); ctx.arc(fx, fy, h * 0.09, 0, TAU); ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(fx, fy, h * 0.08, 0, TAU); ctx.fill();
     }
   } else if (sp.kind === 'balloon') {
     const h = 2550 * s, bob = Math.sin(G.time * 0.8 + sp.offset) * h * 0.04;
     ctx.translate(0, -h * 1.5 + bob);
-    const cols = ['#e63b4e', '#ffd23f', '#2f7fe0', '#22b573'];
+    const cols = ['#ff2e9e', '#ffd23f', '#00e5ff', '#8b4fd8'];
     for (let i = 0; i < 4; i++) {
       ctx.fillStyle = cols[i];
       ctx.beginPath();
       ctx.ellipse(0, 0, Math.max(0.01, h * 0.34 * Math.abs(Math.cos(i * Math.PI / 4))), h * 0.4, 0, 0, TAU);
       ctx.fill();
     }
-    ctx.strokeStyle = '#5b4a2f'; ctx.lineWidth = Math.max(1.5, h * 0.015);
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = Math.max(1.2, h * 0.012);
+    ctx.beginPath(); ctx.ellipse(0, 0, h * 0.34, h * 0.4, 0, 0, TAU); ctx.stroke();
+    ctx.fillStyle = '#ffd23f';
+    for (let i = 0; i < 7; i++) {
+      ctx.beginPath();
+      ctx.arc(-h * 0.27 + i * h * 0.09, h * 0.3 + Math.sin(i / 6 * Math.PI) * h * 0.05, Math.max(1.2, h * 0.016), 0, TAU);
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#0d0a2e'; ctx.lineWidth = Math.max(1.5, h * 0.015);
     ctx.beginPath(); ctx.moveTo(-h * 0.12, h * 0.38); ctx.lineTo(-h * 0.08, h * 0.58);
     ctx.moveTo(h * 0.12, h * 0.38); ctx.lineTo(h * 0.08, h * 0.58); ctx.stroke();
-    ctx.fillStyle = '#8a5a2b'; ctx.fillRect(-h * 0.1, h * 0.58, h * 0.2, h * 0.15);
+    ctx.fillStyle = '#241536'; ctx.fillRect(-h * 0.1, h * 0.58, h * 0.2, h * 0.15);
   } else if (sp.kind === 'stand') {
     const h = 1870 * s, w = h * 2.4;
-    ctx.fillStyle = '#39445a'; ctx.fillRect(-w / 2, -h * 0.78, w, h * 0.78);
-    const cols = ['#e63b4e', '#ffd23f', '#2f7fe0', '#ffffff', '#22b573', '#ff6fb5'];
+    ctx.fillStyle = '#150b38'; ctx.fillRect(-w / 2, -h * 0.78, w, h * 0.78);
+    const cols = ['#ff2e9e', '#ffd23f', '#00e5ff', '#ffffff', '#7CFC9A', '#ff7a45'];
     for (let row = 0; row < 5; row++)
       for (let i = 0; i < 26; i++) {
         ctx.fillStyle = cols[(i * 7 + row * 3) % 6];
+        ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(G.time * 3 + i * 1.3 + row));
         ctx.beginPath();
-        ctx.arc(-w / 2 + (i + 0.5) * w / 26, -h * (0.68 - row * 0.13), h * 0.045, 0, TAU);
+        ctx.arc(-w / 2 + (i + 0.5) * w / 26, -h * (0.68 - row * 0.13) - Math.abs(Math.sin(G.time * 4 + i)) * h * 0.012, h * 0.045, 0, TAU);
         ctx.fill();
       }
-    ctx.fillStyle = '#e63b4e';
+    ctx.globalAlpha = 1;
+    const roof = ctx.createLinearGradient(-w / 2, 0, w / 2, 0);
+    roof.addColorStop(0, '#8b1160'); roof.addColorStop(0.5, '#c2187f'); roof.addColorStop(1, '#3d1a8f');
+    ctx.fillStyle = roof;
     ctx.beginPath(); ctx.moveTo(-w / 2 - h * 0.1, -h * 0.78); ctx.lineTo(0, -h * 1.02);
     ctx.lineTo(w / 2 + h * 0.1, -h * 0.78); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold ' + Math.max(7, h * 0.16) + 'px Trebuchet MS';
+    ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = Math.max(1.6, h * 0.02);
+    ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = h * 0.06;
+    ctx.beginPath(); ctx.moveTo(-w / 2 - h * 0.1, -h * 0.78); ctx.lineTo(w / 2 + h * 0.1, -h * 0.78); ctx.stroke();
+    ctx.fillStyle = '#aef7ff'; ctx.font = '900 ' + Math.max(7, h * 0.16) + 'px Trebuchet MS';
     ctx.textAlign = 'center'; ctx.fillText('NEON KART GP', 0, -h * 0.82);
+    ctx.shadowBlur = 0;
   } else if (sp.kind === 'gantry') {
     const roadW = seg.p1.screen.w, h = roadW * 0.62;
-    ctx.fillStyle = '#26324d';
+    ctx.fillStyle = '#150b38';
     ctx.fillRect(-roadW * 1.06, -h, roadW * 0.07, h);
     ctx.fillRect(roadW * 0.99, -h, roadW * 0.07, h);
+    ctx.fillStyle = '#00e5ff';
+    ctx.fillRect(-roadW * 0.995, -h, roadW * 0.014, h);
+    ctx.fillRect(roadW * 0.99, -h, roadW * 0.014, h);
+    const banner = ctx.createLinearGradient(-roadW, 0, roadW, 0);
+    banner.addColorStop(0, '#2d0a63'); banner.addColorStop(0.5, '#57106e'); banner.addColorStop(1, '#2d0a63');
+    ctx.fillStyle = banner;
     ctx.fillRect(-roadW * 1.06, -h, roadW * 2.12, h * 0.3);
     for (let i = 0; i < 16; i++) {
-      ctx.fillStyle = i % 2 ? '#f4f6f8' : '#26324d';
+      ctx.fillStyle = i % 2 ? '#f4f6f8' : '#0d0a2e';
       ctx.fillRect(-roadW * 1.06 + i * roadW * 2.12 / 16, -h, roadW * 2.12 / 16, h * 0.09);
     }
-    ctx.fillStyle = '#ffd23f'; ctx.font = 'bold ' + Math.max(8, h * 0.17) + 'px Trebuchet MS';
+    ctx.strokeStyle = '#ff2e9e'; ctx.lineWidth = Math.max(2, h * 0.03);
+    ctx.shadowColor = '#ff2e9e'; ctx.shadowBlur = h * 0.08;
+    ctx.beginPath(); ctx.moveTo(-roadW * 1.06, -h * 0.7); ctx.lineTo(roadW * 1.06, -h * 0.7); ctx.stroke();
+    ctx.fillStyle = '#ffd23f'; ctx.font = '900 ' + Math.max(8, h * 0.17) + 'px Trebuchet MS';
     ctx.textAlign = 'center'; ctx.fillText('★ NEON KART GRAND PRIX ★', 0, -h * 0.78);
+    ctx.shadowBlur = 0;
   }
   ctx.restore();
 }
@@ -702,8 +907,15 @@ function drawKart(w, body, trim, steer, opts) {
   ctx.save();
   if (opts.spin) ctx.rotate(Math.sin(G.time * 18) * 0.5);
   ctx.rotate((steer || 0) * 0.05);
+  // neon underglow pooling on the asphalt
+  const glowCol = opts.glow || body;
+  ctx.save(); ctx.translate(0, -3 * u); ctx.scale(1, 0.2);
+  const ug = ctx.createRadialGradient(0, 0, 6 * u, 0, 0, 62 * u);
+  ug.addColorStop(0, glowCol + 'cc'); ug.addColorStop(0.55, glowCol + '55'); ug.addColorStop(1, glowCol + '00');
+  ctx.fillStyle = ug; ctx.beginPath(); ctx.arc(0, 0, 62 * u, 0, TAU); ctx.fill();
+  ctx.restore();
   // shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath(); ctx.ellipse(0, -2 * u, 52 * u, 9 * u, 0, 0, TAU); ctx.fill();
   // rear wheels
   for (const side of [-1, 1]) {
@@ -719,13 +931,13 @@ function drawKart(w, body, trim, steer, opts) {
   // exhaust flames when boosting
   if (opts.boost) {
     for (const side of [-1, 1]) {
-      const fl = (26 + Math.random() * 22) * u;
+      const fl = (21 + Math.random() * 17) * u;
       const fg = ctx.createLinearGradient(0, -16 * u, 0, -16 * u + fl);
       fg.addColorStop(0, '#ffffff'); fg.addColorStop(0.3, '#7ee8fa');
       fg.addColorStop(0.65, '#ff9f1c'); fg.addColorStop(1, 'rgba(230,59,78,0)');
       ctx.fillStyle = fg;
       ctx.beginPath();
-      ctx.moveTo(side * 24 * u - 6 * u, -17 * u); ctx.lineTo(side * 24 * u + 6 * u, -17 * u);
+      ctx.moveTo(side * 24 * u - 8 * u, -17 * u); ctx.lineTo(side * 24 * u + 8 * u, -17 * u);
       ctx.lineTo(side * 24 * u, -17 * u + fl); ctx.closePath(); ctx.fill();
     }
   }
@@ -736,6 +948,11 @@ function drawKart(w, body, trim, steer, opts) {
   roundRect(-42 * u, -16 * u, 84 * u, 8 * u, 4 * u); ctx.fill();
   ctx.fillStyle = trim;
   roundRect(-42 * u, -36 * u, 84 * u, 7 * u, 3.5 * u); ctx.fill();
+  // glowing tail-light strip
+  ctx.fillStyle = '#ff2244'; ctx.shadowColor = '#ff2244'; ctx.shadowBlur = 9 * u;
+  roundRect(-34 * u, -13 * u, 20 * u, 5 * u, 2.5 * u); ctx.fill();
+  roundRect(14 * u, -13 * u, 20 * u, 5 * u, 2.5 * u); ctx.fill();
+  ctx.shadowBlur = 0;
   // side pods
   for (const side of [-1, 1]) {
     ctx.fillStyle = body;
@@ -782,15 +999,24 @@ function renderRival(seg, r) {
     ctx.fillStyle = '#ffd23f'; ctx.font = 'bold ' + Math.max(10, w * 0.22) + 'px Trebuchet MS';
     ctx.textAlign = 'center'; ctx.fillText('★ ★ ★', 0, -w * 1.05);
   }
-  drawKart(w, r.body, r.trim, Math.sin(r.wobble * 2) * 0.4, { spin: r.spin > 0, label: r.name.toUpperCase() });
+  drawKart(w, r.body, r.trim, Math.sin(r.wobble * 2) * 0.4,
+           { spin: r.spin > 0, label: r.name.toUpperCase(), glow: r.body });
   ctx.restore();
-  if (w > 46) {  // name tag
-    ctx.font = 'bold ' + clamp(w * 0.13, 11, 17) + 'px Trebuchet MS';
+  if (w > 34) {  // nameplate: live position + name, ringed in the kart's colour
+    const rank = standings().findIndex(row => row.name === r.name) + 1;
+    const fs = clamp(w * 0.17, 13, 21);
+    ctx.font = '900 ' + fs + 'px Trebuchet MS';
     ctx.textAlign = 'center';
-    const tw = ctx.measureText(r.name).width + 14;
-    ctx.fillStyle = 'rgba(16,20,46,0.55)';
-    roundRect(p.x - tw / 2, p.y - w * 1.02 - 22, tw, 20, 9); ctx.fill();
-    ctx.fillStyle = '#ffffff'; ctx.fillText(r.name, p.x, p.y - w * 1.02 - 7);
+    const label = rank + ' · ' + r.name;
+    const tw = ctx.measureText(label).width + 22, th = fs + 11;
+    const ty = p.y - w * 1.04 - th;
+    ctx.fillStyle = 'rgba(8,6,32,0.78)';
+    roundRect(p.x - tw / 2, ty, tw, th, th / 2); ctx.fill();
+    ctx.strokeStyle = r.body; ctx.lineWidth = 2.2;
+    roundRect(p.x - tw / 2, ty, tw, th, th / 2); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, p.x, ty + th / 2 + 1);
+    ctx.textBaseline = 'alphabetic';
   }
 }
 function renderPlayer() {
@@ -803,8 +1029,17 @@ function renderPlayer() {
     ctx.fillStyle = 'hsla(' + hue + ',95%,65%,0.35)';
     ctx.beginPath(); ctx.ellipse(x, y - w * 0.42, w * 0.62, w * 0.52, 0, 0, TAU); ctx.fill();
   }
+  // headlight pool spilling up the road ahead
+  const pool = ctx.createLinearGradient(0, y - w * 0.4, 0, y - w * 1.65);
+  pool.addColorStop(0, 'rgba(190,245,255,0.20)'); pool.addColorStop(1, 'rgba(190,245,255,0)');
+  ctx.fillStyle = pool;
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.34, y - w * 0.42); ctx.lineTo(x + w * 0.34, y - w * 0.42);
+  ctx.lineTo(x + w * 0.78, y - w * 1.65); ctx.lineTo(x - w * 0.78, y - w * 1.65);
+  ctx.closePath(); ctx.fill();
   ctx.save(); ctx.translate(x, y);
-  drawKart(w, '#e63b4e', '#ffd23f', G.steerVis, { boost: G.boost > 0, spin: G.spin > 0, label: 'NEON GP' });
+  drawKart(w, '#e63b4e', '#ffd23f', G.steerVis,
+           { boost: G.boost > 0, spin: G.spin > 0, label: 'NEON GP', glow: '#ff2e9e' });
   ctx.restore();
   if (G.shield > 0) {
     ctx.strokeStyle = 'rgba(126,232,250,0.85)'; ctx.lineWidth = 4;
@@ -820,10 +1055,23 @@ function renderPlayer() {
     ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, TAU); ctx.fill();
   }
   ctx.globalAlpha = 1;
+  if (G.slip > 0.04) {  // slipstream wind streaking past the kart
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 8; i++) {
+      const side = i % 2 ? 1 : -1;
+      const yy = y - w * (0.25 + (i >> 1) * 0.24);
+      const len = 70 + G.slip * 130 + (i * 37 % 50);
+      const xx = x + side * (w * 0.58 + ((G.time * 620 + i * 90) % 130));
+      ctx.strokeStyle = i % 3 ? 'rgba(0,229,255,0.55)' : 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.moveTo(xx, yy); ctx.lineTo(xx + side * len, yy + 12); ctx.stroke();
+    }
+  }
   if (G.boost > 0) {  // speed lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
-    for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * TAU + G.time * 2;
+    ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+    for (let i = 0; i < 18; i++) {
+      ctx.strokeStyle = ['rgba(0,229,255,0.5)', 'rgba(255,46,158,0.5)', 'rgba(255,255,255,0.45)'][i % 3];
+      const a = (i / 18) * TAU + G.time * 2;
       const r0 = 330 + (i * 67 % 120), len = 60 + (i * 41 % 70);
       ctx.beginPath();
       ctx.moveTo(W / 2 + Math.cos(a) * r0, H / 2 + Math.sin(a) * r0 * 0.62);
@@ -849,10 +1097,12 @@ function buildMap() {
   for (const p of mapPts) { p.x = (p.x - (minX + maxX) / 2) * s; p.z = (p.z - (minZ + maxZ) / 2) * s; }
 }
 function panel(x, y, w, h) {
-  ctx.fillStyle = 'rgba(16,20,46,0.80)';
+  ctx.fillStyle = 'rgba(9,7,36,0.82)';
   roundRect(x, y, w, h, 14); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(0,229,255,0.55)'; ctx.lineWidth = 2;
   roundRect(x, y, w, h, 14); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,46,158,0.8)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x + 16, y + 1.5); ctx.lineTo(x + w - 16, y + 1.5); ctx.stroke();
 }
 function renderHUD() {
   const pos = G.state === 'finish' ? G.finalPos : racePosition();
@@ -862,10 +1112,46 @@ function renderHUD() {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffd23f'; ctx.font = '900 62px Trebuchet MS';
   ctx.fillText(ordinal(pos), 34, 82);
+  const ordW = ctx.measureText(ordinal(pos)).width;
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 21px Trebuchet MS';
-  ctx.fillText('/ 12', 34 + ctx.measureText(ordinal(pos)).width + 46, 82);
+  ctx.fillText('/ 12', 34 + ordW + 8, 82);
   ctx.font = 'bold 17px Trebuchet MS'; ctx.fillStyle = '#cdeffd';
   ctx.fillText('LAP ' + Math.min(G.lap, TOTAL_LAPS) + ' / ' + TOTAL_LAPS, 36, 108);
+  // live standings tower: top 5 + you, with gaps to the leader
+  if (G.state !== 'finish') {
+    const rows = standings();
+    const show = rows.slice(0, 5).map((r, i) => ({ r: r, rank: i + 1 }));
+    const youIdx = rows.findIndex(r => r.you);
+    if (youIdx >= 5) show.push({ r: rows[youIdx], rank: youIdx + 1 });
+    const th = 40 + show.length * 27;
+    panel(18, 132, 204, th);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#00e5ff'; ctx.font = '900 14px Trebuchet MS';
+    ctx.fillText('STANDINGS', 34, 156);
+    ctx.fillStyle = Math.sin(G.time * 5) > 0 ? '#ff2e9e' : 'rgba(255,46,158,0.35)';
+    ctx.beginPath(); ctx.arc(196, 151, 5, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#cdeffd'; ctx.font = 'bold 11px Trebuchet MS'; ctx.textAlign = 'right';
+    ctx.fillText('LIVE', 188, 156);
+    show.forEach((entry, i) => {
+      const r = entry.r, y = 184 + i * 27;
+      if (r.you) {
+        ctx.fillStyle = 'rgba(255,210,63,0.26)';
+        roundRect(26, y - 19, 188, 25, 8); ctx.fill();
+        ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1.6;
+        roundRect(26, y - 19, 188, 25, 8); ctx.stroke();
+      }
+      ctx.textAlign = 'left'; ctx.font = '900 16px Trebuchet MS';
+      ctx.fillStyle = entry.rank === 1 ? '#ffd23f' : '#ffffff';
+      ctx.fillText(String(entry.rank), 36, y);
+      ctx.fillStyle = r.body;
+      ctx.beginPath(); ctx.arc(64, y - 5, 7, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.fillStyle = r.you ? '#ffd23f' : '#ffffff'; ctx.font = '900 16px Trebuchet MS';
+      ctx.fillText(r.you ? 'YOU' : r.name, 78, y);
+      ctx.textAlign = 'right'; ctx.font = 'bold 14px Trebuchet MS'; ctx.fillStyle = '#aef7ff';
+      const gap = (rows[0].prog - r.prog) / (MAX_SPEED * 0.85);
+      ctx.fillText(entry.rank === 1 ? 'LEADER' : '+' + gap.toFixed(1), 206, y);
+    });
+  }
   // times (top-center)
   panel(W / 2 - 150, 16, 300, 64);
   ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff';
@@ -893,6 +1179,19 @@ function renderHUD() {
     ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.font = 'bold 30px Trebuchet MS';
     ctx.fillText('?', W - 84, 88);
   }
+  // slipstream charge (right, under the item slot)
+  if (G.slip > 0.03 && G.state !== 'finish') {
+    panel(W - 222, 132, 204, 66);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#00e5ff'; ctx.font = '900 15px Trebuchet MS';
+    ctx.fillText('≫ SLIPSTREAM', W - 206, 158);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 15px Trebuchet MS'; ctx.textAlign = 'right';
+    ctx.fillText(G.slipName, W - 34, 158);
+    ctx.fillStyle = 'rgba(255,255,255,0.2)'; roundRect(W - 206, 168, 172, 13, 6); ctx.fill();
+    const sg = ctx.createLinearGradient(W - 206, 0, W - 34, 0);
+    sg.addColorStop(0, '#00e5ff'); sg.addColorStop(1, '#ff2e9e');
+    ctx.fillStyle = sg;
+    if (G.slip > 0.02) { roundRect(W - 206, 168, 172 * clamp(G.slip, 0, 1), 13, 6); ctx.fill(); }
+  }
   // speedometer (bottom-right)
   const kmh = Math.round(G.speed / MAX_SPEED * 168);
   panel(W - 216, H - 122, 198, 104);
@@ -906,19 +1205,34 @@ function renderHUD() {
   ctx.fillStyle = 'rgba(255,255,255,0.22)'; roundRect(W - 198, H - 40, 162, 13, 6); ctx.fill();
   ctx.fillStyle = G.boost > 0 ? '#ff9f1c' : '#22b573';
   if (pct > 0.02) { roundRect(W - 198, H - 40, 162 * pct, 13, 6); ctx.fill(); }
-  if (G.drift > 0) {
-    ctx.fillStyle = G.drift > 1.4 ? '#ff9f1c' : '#7ee8fa';
-    ctx.font = '900 19px Trebuchet MS'; ctx.textAlign = 'center';
-    ctx.fillText('DRIFT!', W - 117, H - 132);
-  }
+  // drift combo meter (above the speedometer)
+  panel(W - 222, H - 196, 204, 64);
+  ctx.textAlign = 'left'; ctx.fillStyle = '#ff2e9e'; ctx.font = '900 15px Trebuchet MS';
+  ctx.fillText('DRIFT COMBO', W - 206, H - 170);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = G.combo > 1 ? '#ffd23f' : '#ffffff'; ctx.font = '900 22px Trebuchet MS';
+  ctx.fillText('×' + Math.max(1, G.combo), W - 34, H - 168);
+  ctx.fillStyle = 'rgba(255,255,255,0.2)'; roundRect(W - 206, H - 160, 172, 13, 6); ctx.fill();
+  const driftPct = clamp(G.drift / 1.4, 0, 1);
+  ctx.fillStyle = G.drift > 1.4 ? '#ff9f1c' : '#00e5ff';
+  if (driftPct > 0.02) { roundRect(W - 206, H - 160, 172 * driftPct, 13, 6); ctx.fill(); }
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillRect(W - 206 + 172 * (0.55 / 1.4), H - 162, 2.4, 17);   // mini-turbo tick
+  ctx.textAlign = 'center'; ctx.font = 'bold 13px Trebuchet MS';
+  ctx.fillStyle = G.drift > 1.4 ? '#ff9f1c' : '#aef7ff';
+  ctx.fillText(G.drift > 1.4 ? 'SUPER MINI-TURBO READY!' :
+               G.drift > 0.55 ? 'RELEASE FOR MINI-TURBO' :
+               G.combo > 1 ? 'CHAIN ANOTHER DRIFT!' : 'HOLD SHIFT IN BENDS', W - 120, H - 138);
   // minimap (bottom-left)
   panel(18, H - 212, 196, 194);
   ctx.save(); ctx.translate(116, H - 115);
-  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 7; ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0,229,255,0.85)'; ctx.lineWidth = 8; ctx.lineJoin = 'round';
+  ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 9;
   ctx.beginPath();
   mapPts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.z) : ctx.lineTo(p.x, p.z));
   ctx.closePath(); ctx.stroke();
-  ctx.strokeStyle = '#39445a'; ctx.lineWidth = 3.4; ctx.stroke();
+  ctx.strokeStyle = '#23234a'; ctx.lineWidth = 3.6; ctx.stroke();
+  ctx.shadowBlur = 0;
   for (const r of G.rivals) {
     const p = mapPts[findSegment(r.z).index];
     ctx.fillStyle = r.body;
@@ -931,7 +1245,7 @@ function renderHUD() {
   ctx.strokeStyle = '#e63b4e'; ctx.lineWidth = 2.4; ctx.stroke();
   ctx.restore();
   ctx.fillStyle = '#cdeffd'; ctx.font = 'bold 13px Trebuchet MS'; ctx.textAlign = 'center';
-  ctx.fillText('SEASIDE CIRCUIT', 116, H - 28);
+  ctx.fillText('NEON BAY CIRCUIT', 116, H - 28);
   // race progress strip (top, under times)
   const px0 = W / 2 - 260, pw = 520, total = TOTAL_LAPS * trackLength;
   ctx.fillStyle = 'rgba(16,20,46,0.5)'; roundRect(px0, 92, pw, 16, 8); ctx.fill();
@@ -955,9 +1269,11 @@ function renderHUD() {
     ctx.save(); ctx.globalAlpha = a;
     ctx.translate(W / 2, 250); ctx.scale(1 + (1 - a) * 0.25, 1 + (1 - a) * 0.25);
     ctx.font = '900 92px Trebuchet MS'; ctx.textAlign = 'center';
-    ctx.lineWidth = 14; ctx.strokeStyle = '#26324d';
+    ctx.lineWidth = 14; ctx.strokeStyle = '#1b0f4b';
     ctx.strokeText(G.banner, 0, 0);
+    ctx.shadowColor = '#ff2e9e'; ctx.shadowBlur = 34;
     ctx.fillStyle = '#ffd23f'; ctx.fillText(G.banner, 0, 0);
+    ctx.shadowBlur = 0;
     ctx.restore();
   }
   // countdown lights
@@ -983,12 +1299,23 @@ function standings() {
   return rows;
 }
 function renderFinish() {
-  ctx.fillStyle = 'rgba(16,20,46,0.55)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(10,6,36,0.48)'; ctx.fillRect(0, 0, W, H);
+  const confCols = ['#ff2e9e', '#00e5ff', '#ffd23f', '#7CFC9A', '#ff7a45', '#b388ff'];
+  for (let i = 0; i < 110; i++) {
+    const cx = hash(i * 3 + 1) * W;
+    const cy = (hash(i * 7 + 2) * H + G.time * (46 + hash(i + 9) * 70)) % (H + 24) - 12;
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(G.time * (1.6 + hash(i) * 2.4) + i);
+    ctx.fillStyle = confCols[i % confCols.length];
+    ctx.fillRect(-5, -3, 10, 6);
+    ctx.restore();
+  }
   const rows = standings();
   panel(W / 2 - 300, 92, 600, 536);
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffd23f'; ctx.font = '900 54px Trebuchet MS';
+  ctx.shadowColor = '#ff2e9e'; ctx.shadowBlur = 26;
   ctx.fillText(G.finalPos === 1 ? '🏆 YOU WIN!' : 'FINISH — ' + ordinal(G.finalPos), W / 2, 158);
+  ctx.shadowBlur = 0;
   ctx.fillStyle = '#cdeffd'; ctx.font = 'bold 20px Trebuchet MS';
   ctx.fillText('Time ' + fmtTime(G.finishedAt) + '  ·  Best lap ' + fmtTime(G.bestLap) +
                '  ·  Coins ' + G.coins, W / 2, 190);
@@ -1011,26 +1338,27 @@ function renderFinish() {
   if (Math.sin(G.time * 4) > -0.4) ctx.fillText('Press ENTER to race again', W / 2, 612);
 }
 function renderTitle() {
-  ctx.fillStyle = 'rgba(16,20,46,0.42)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(10,6,36,0.40)'; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center';
   ctx.save(); ctx.translate(W / 2, 196); ctx.rotate(-0.03);
   ctx.font = '900 104px Trebuchet MS';
-  ctx.lineWidth = 18; ctx.strokeStyle = '#26324d'; ctx.strokeText('NEON KART', 0, 0);
+  ctx.lineWidth = 18; ctx.strokeStyle = '#1b0f4b'; ctx.strokeText('NEON KART', 0, 0);
   const g = ctx.createLinearGradient(-320, 0, 320, 0);
-  g.addColorStop(0, '#ff6fb5'); g.addColorStop(0.5, '#ffd23f'); g.addColorStop(1, '#7ee8fa');
-  ctx.fillStyle = g; ctx.fillText('NEON KART', 0, 0);
+  g.addColorStop(0, '#ff2e9e'); g.addColorStop(0.5, '#ffd23f'); g.addColorStop(1, '#00e5ff');
+  ctx.fillStyle = g; ctx.shadowColor = '#ff2e9e'; ctx.shadowBlur = 38;
+  ctx.fillText('NEON KART', 0, 0); ctx.shadowBlur = 0;
   ctx.font = '900 58px Trebuchet MS';
   ctx.lineWidth = 12; ctx.strokeText('GRAND PRIX', 0, 66);
   ctx.fillStyle = '#ffffff'; ctx.fillText('GRAND PRIX', 0, 66);
   ctx.restore();
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 25px Trebuchet MS';
-  ctx.fillText('3 laps · 12 karts · items, drifts and one very smug trophy', W / 2, 330);
+  ctx.fillText('Midnight neon circuit · 3 laps · 12 karts · one very smug trophy', W / 2, 330);
   panel(W / 2 - 330, 366, 660, 158);
   ctx.font = 'bold 22px Trebuchet MS'; ctx.fillStyle = '#cdeffd';
   const lines = [
     '↑ ↓ ← →  or  W A S D — drive',
     'SHIFT — hold through a bend to drift, release for a mini-turbo',
-    'SPACE — use item   ·   M — mute',
+    'SPACE — use item · draft a rival for a slipstream burst · M — mute',
     'Item boxes: Turbo Pepper · Comet Star · Bubble Shield · Oil Slick'
   ];
   lines.forEach((l, i) => ctx.fillText(l, W / 2, 404 + i * 34));
@@ -1072,53 +1400,58 @@ function frame(now) {
 function applyShot(name) {
   resetRace();
   G.state = 'race';
+  G.shot = name;                      // freeze the pose (see update)
   const place = (prog, off) => { G.lap = Math.floor(prog / trackLength) + 1; G.position = prog % trackLength; G.playerX = off; };
-  if (name === 'play') {
-    place(trackLength + 732 * SEG, -0.25);
-    G.speed = MAX_SPEED * 0.88; G.raceTime = 74.3; G.lapStart = 38.1; G.bestLap = 36.2;
-    G.coins = 14; G.item = ITEMS[0];
+  const placeRivals = (ahead, offsets) => {
     G.rivals.forEach((r, i) => {
-      const ahead = [2700, 1600, 700, -2600, -4800, -7200, -9800, -12500, -15400, -18900, -22600][i];
-      const prog = playerProgress() + ahead;
-      r.lap = Math.floor(prog / trackLength) + 1; r.z = ((prog % trackLength) + trackLength) % trackLength;
-      r.offset = [-0.5, 0.42, -0.12, 0.3, -0.55, 0.5, -0.3, 0.15, -0.45, 0.55, -0.2][i];
+      const prog = playerProgress() + ahead[i];
+      r.lap = Math.floor(prog / trackLength) + 1;
+      r.z = ((prog % trackLength) + trackLength) % trackLength;
+      r.offset = offsets[i];
       r.speed = MAX_SPEED * 0.86;
     });
-    showMsg('Got Turbo Pepper — SPACE to use');
+    for (const seg of segments) seg.karts.length = 0;
+    for (const r of G.rivals) { r.seg = findSegment(r.z); r.seg.karts.push(r); }
+  };
+  if (name === 'play') {
+    // mid-pack battle, lap 2: 5th, drifting, drafting Mint, Pepper alongside
+    place(trackLength + 732 * SEG, 0.05);
+    G.speed = MAX_SPEED * 0.92; G.raceTime = 74.3; G.lapStart = 38.1; G.bestLap = 36.2;
+    G.coins = 14; G.item = ITEMS[0];
+    G.drift = 1.15; G.driftDir = 1; G.steerVis = 0.85; G.combo = 3; G.comboT = 4;
+    G.slip = 0.68; G.slipName = 'Mint';
+    placeRivals(
+      [5000, 3400, 2400, 1600, -900, -2100, -3600, -5400, -7600, -10200, -13500],
+      [-0.3, 0.1, -0.45, 0.35, 0.55, -0.4, 0.25, -0.55, 0.45, -0.3, 0.15]);
+    showMsg('Drift combo ×3 — release for the turbo!');
   } else if (name === 'boost') {
+    // leading the race at full turbo: flames, speed lines, clear road ahead
     place(498 * SEG, 0.3);
-    G.speed = MAX_SPEED * 1.3; G.boost = 1.8; G.raceTime = 41.7; G.coins = 9;
-    G.rivals.forEach((r, i) => {
-      const ahead = [1400, 520, -900, -4200, -7000, -10100, -13400, -16800, -20500, -24400, -28500][i];
-      const prog = playerProgress() + ahead;
-      r.lap = Math.floor(prog / trackLength) + 1; r.z = ((prog % trackLength) + trackLength) % trackLength;
-      r.offset = [0.45, -0.5, 0.55, -0.35, 0.2, -0.55, 0.4, -0.15, 0.5, -0.4, 0.1][i];
-      r.speed = MAX_SPEED * 0.85;
-      if (i === 2) r.spin = 1.4;
-    });
+    G.speed = MAX_SPEED * 1.32; G.boost = 1.8; G.raceTime = 41.7; G.coins = 9;
+    G.combo = 2; G.comboT = 4;
+    placeRivals(
+      [-650, -1900, -3400, -5200, -7300, -9700, -12400, -15400, -18800, -22600, -26800],
+      [0.55, -0.45, 0.3, -0.55, 0.2, -0.35, 0.5, -0.2, 0.4, -0.5, 0.1]);
+    G.rivals[2].spin = 1.4;
     showBanner('TURBO!', 2);
   } else if (name === 'final') {
-    place(trackLength * 2.06, 0.1);
-    G.speed = MAX_SPEED * 0.94; G.raceTime = 112.5; G.lapStart = 74.9; G.bestLap = 36.2;
-    G.coins = 23; G.item = ITEMS[1]; G.shield = 8;
-    G.rivals.forEach((r, i) => {
-      const ahead = [2500, -1400, -4600, -7300, -10200, -13600, -17200, -21000, -25000, -29200, -33600][i];
-      const prog = playerProgress() + ahead;
-      r.lap = Math.floor(prog / trackLength) + 1; r.z = ((prog % trackLength) + trackLength) % trackLength;
-      r.offset = [-0.4, 0.35, -0.55, 0.5, -0.2, 0.45, -0.5, 0.25, -0.35, 0.55, -0.1][i];
-      r.speed = MAX_SPEED * 0.87;
-    });
+    // final lap, 2nd, glued to Ruby's slipstream under the fireworks
+    place(trackLength * 2.052, -0.15);
+    G.speed = MAX_SPEED * 0.96; G.raceTime = 112.5; G.lapStart = 74.9; G.bestLap = 36.2;
+    G.coins = 23; G.item = ITEMS[1]; G.shield = 8; G.fireworks = 1;
+    G.combo = 4; G.comboT = 4; G.slip = 0.46; G.slipName = 'Ruby';
+    placeRivals(
+      [1600, -800, -2600, -4700, -7100, -9800, -12800, -16200, -20000, -24200, -28800],
+      [-0.5, 0.55, -0.45, 0.4, -0.25, 0.5, -0.5, 0.3, -0.35, 0.55, -0.1]);
     showBanner('FINAL LAP!', 3);
   } else if (name === 'finish') {
+    // winner's standings over the neon circuit, fireworks + confetti
     place(trackLength * 2.97, 0);
-    G.raceTime = 148.6; G.bestLap = 36.2; G.coins = 27; G.speed = MAX_SPEED * 0.95;
-    G.rivals.forEach((r, i) => {
-      const ahead = [-1800, -3900, -6400, -9200, -12300, -15700, -19400, -23300, -27400, -31700, -36200][i];
-      const prog = playerProgress() + ahead;
-      r.lap = Math.floor(prog / trackLength) + 1; r.z = ((prog % trackLength) + trackLength) % trackLength;
-      r.offset = [0.4, -0.45, 0.2, -0.55, 0.5, -0.3, 0.35, -0.15, 0.55, -0.4, 0.1][i];
-      r.speed = MAX_SPEED * 0.85;
-    });
+    G.raceTime = 148.6; G.bestLap = 36.2; G.coins = 27; G.speed = MAX_SPEED * 0.9;
+    G.fireworks = 1; G.combo = 5; G.comboT = 4;
+    placeRivals(
+      [-1800, -3900, -6400, -9200, -12300, -15700, -19400, -23300, -27400, -31700, -36200],
+      [0.4, -0.45, 0.2, -0.55, 0.5, -0.3, 0.35, -0.15, 0.55, -0.4, 0.1]);
     G.state = 'finish'; G.finishedAt = 148.6; G.finalPos = 1;
   }
 }

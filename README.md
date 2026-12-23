@@ -8,7 +8,9 @@
 trophy.** A pseudo-3D kart racer on a midnight neon circuit of hairpins,
 climbs and descents, drawn entirely with canvas paths (no assets, no network
 requests): a lit city skyline, fireworks and searchlights over the track,
-glowing cyan/magenta edge strips, neon billboards, floodlight pylons, palm
+glowing cyan/magenta edge strips, neon billboards, floodlight pylons, a
+turning Bay Festival Ferris wheel with lit cabins, hot-air balloons and
+drifting confetti over the circuit, palm
 and pine silhouettes with rim light, and underglow on every kart. Race 11
 named rivals with rubber-banding AI and live position nameplates, grab item
 boxes for a Turbo Pepper, Comet Star, Bubble Shield or Oil Slick, hold SHIFT

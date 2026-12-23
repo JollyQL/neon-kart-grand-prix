@@ -4,12 +4,12 @@
 [![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/JollyQL/neon-kart-grand-prix/rank.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
 [![reward](https://make.fun/badge/best-kart-racer-game-20261222-1600/JollyQL/neon-kart-grand-prix/reward.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
 
-**Neon Kart Grand Prix — 3 laps, 12 karts, items, drifts and one very smug
+**Neon Kart Grand Prix — Merry Christmas Eve edition — 3 laps, 12 karts, items, drifts and one very smug
 trophy.** A pseudo-3D kart racer on a midnight neon circuit of hairpins,
 climbs and descents, drawn entirely with canvas paths (no assets, no network
 requests): a lit city skyline, fireworks and searchlights over the track,
 glowing cyan/magenta edge strips, neon billboards, floodlight pylons, a
-turning Bay Festival Ferris wheel with lit cabins, hot-air balloons and
+turning Merry Neon Bay Christmas Festival Ferris wheel with lit cabins, hot-air balloons and
 drifting confetti over the circuit, palm
 and pine silhouettes with rim light, and underglow on every kart. Race 11
 named rivals with rubber-banding AI and live position nameplates, grab item

@@ -550,6 +550,56 @@ function renderBackground() {
     ctx.beginPath(); ctx.arc(cx, cy + phase * phase * 30, 3.4 * (1 - phase) + 1, 0, TAU); ctx.fill();
     ctx.globalAlpha = 1;
   }
+  // Bay Festival Ferris wheel turning over the circuit, lit cabins
+  {
+    const fx = W * 0.30, fy = 205, fr = 92, rot = G.time * 0.12;
+    ctx.strokeStyle = 'rgba(0,229,255,0.85)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(fx, fy, fr, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,46,158,0.7)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(fx, fy, fr * 0.78, 0, TAU); ctx.stroke();
+    const cabCols = ['#ff2e9e','#00e5ff','#ffd23f','#7CFC9A','#ff7a45','#b388ff'];
+    for (let i = 0; i < 12; i++) {
+      const a = rot + i / 12 * TAU;
+      const cx2 = fx + Math.cos(a) * fr, cy2 = fy + Math.sin(a) * fr;
+      ctx.strokeStyle = 'rgba(190,240,255,0.55)'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(cx2, cy2); ctx.stroke();
+      ctx.fillStyle = cabCols[i % cabCols.length];
+      ctx.shadowColor = cabCols[i % cabCols.length]; ctx.shadowBlur = 10;
+      roundRect(cx2 - 9, cy2 - 2, 18, 14, 5); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillRect(cx2 - 5, cy2 + 2, 10, 5);
+    }
+    ctx.strokeStyle = 'rgba(0,229,255,0.8)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx - 52, fy + fr + 58); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx + 52, fy + fr + 58); ctx.stroke();
+    ctx.fillStyle = '#ffd23f'; ctx.shadowColor = '#ffd23f'; ctx.shadowBlur = 16;
+    ctx.beginPath(); ctx.arc(fx, fy, 9, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff'; ctx.font = '900 13px Trebuchet MS'; ctx.textAlign = 'center';
+    ctx.fillText('NEON BAY FESTIVAL', fx, fy + fr + 78);
+  }
+  // hot-air balloons drifting over the bay
+  for (let i = 0; i < 3; i++) {
+    const bx2 = ((hash(i + 41) * (W + 300) - G.skyOff * 60 + G.time * (6 + i * 3)) % (W + 300) + W + 300) % (W + 300) - 150;
+    const by2 = 70 + i * 52 + Math.sin(G.time * 0.7 + i * 2) * 8;
+    const cols = [['#ff2e9e','#ffd23f'],['#00e5ff','#7CFC9A'],['#ff7a45','#b388ff']][i];
+    for (let k = -2; k <= 2; k++) {
+      ctx.fillStyle = cols[Math.abs(k) % 2];
+      ctx.beginPath(); ctx.ellipse(bx2 + k * 9, by2, 10, 24, 0, 0, TAU); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(bx2 - 12, by2 + 18); ctx.lineTo(bx2 - 6, by2 + 34);
+    ctx.moveTo(bx2 + 12, by2 + 18); ctx.lineTo(bx2 + 6, by2 + 34); ctx.stroke();
+    ctx.fillStyle = '#8a5a2b'; roundRect(bx2 - 8, by2 + 34, 16, 11, 3); ctx.fill();
+  }
+  // festival confetti drifting through the floodlights
+  for (let i = 0; i < 70; i++) {
+    const cx3 = ((hash(i + 777) * W + Math.sin(G.time * 1.3 + i) * 26) % W + W) % W;
+    const cy3 = (hash(i + 888) * H + G.time * (26 + hash(i) * 30)) % (H * 0.72);
+    ctx.save(); ctx.translate(cx3, cy3); ctx.rotate(G.time * 2 + i);
+    ctx.fillStyle = ['#ff2e9e','#00e5ff','#ffd23f','#7CFC9A','#ff7a45'][i % 5];
+    ctx.globalAlpha = 0.75; ctx.fillRect(-3.4, -1.8, 6.8, 3.6); ctx.restore();
+  }
+  ctx.globalAlpha = 1;
   // horizon glow where the city meets the circuit
   const hg = ctx.createLinearGradient(0, H * 0.5, 0, H * 0.68);
   hg.addColorStop(0, 'rgba(255,46,158,0)'); hg.addColorStop(0.75, 'rgba(255,46,158,0.16)');
@@ -965,7 +1015,23 @@ function drawKart(w, body, trim, steer, opts) {
   roundRect(-40 * u, -68 * u, 80 * u, 12 * u, 5 * u); ctx.fill();
   ctx.fillStyle = trim;
   roundRect(-40 * u, -68 * u, 80 * u, 4.5 * u, 2 * u); ctx.fill();
+  // spoiler endplates + twin exhaust pipes
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = trim;
+    roundRect(side * 40 * u - (side < 0 ? 5 * u : 0), -76 * u, 5 * u, 20 * u, 2 * u); ctx.fill();
+    ctx.fillStyle = '#39445a';
+    ctx.beginPath(); ctx.arc(side * 24 * u, -14 * u, 5.5 * u, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#0c1020';
+    ctx.beginPath(); ctx.arc(side * 24 * u, -14 * u, 3.4 * u, 0, TAU); ctx.fill();
+  }
   if (w > 90) {
+    // racing-number roundel on the seat back
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(30 * u, -48 * u, 10 * u, 0, TAU); ctx.fill();
+    ctx.strokeStyle = body; ctx.lineWidth = 2.4 * u; ctx.stroke();
+    ctx.fillStyle = '#14102e'; ctx.font = '900 ' + 12 * u + 'px Trebuchet MS';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(opts.num || '7', 30 * u, -47 * u);
     ctx.fillStyle = '#ffffff'; ctx.font = '900 ' + 11 * u + 'px Trebuchet MS';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(opts.label || 'KART', 0, -21 * u);
@@ -987,6 +1053,14 @@ function drawKart(w, body, trim, steer, opts) {
   ctx.beginPath(); ctx.ellipse(steer * 3 * u, -85 * u, 17.5 * u, 8 * u, 0, Math.PI, TAU); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   ctx.beginPath(); ctx.ellipse(-8 * u + steer * 3 * u, -86 * u, 6 * u, 3.4 * u, -0.6, 0, TAU); ctx.fill();
+  // helmet centre stripe + star badge, goggle strap round the back
+  ctx.fillStyle = trim;
+  roundRect(steer * 3 * u - 3.4 * u, -95.5 * u, 6.8 * u, 20 * u, 3 * u); ctx.fill();
+  ctx.fillStyle = 'rgba(20,16,46,0.85)';
+  roundRect(steer * 3 * u - 17.5 * u, -80 * u, 35 * u, 5 * u, 2.5 * u); ctx.fill();
+  ctx.fillStyle = '#ffd23f'; ctx.font = '900 ' + 13 * u + 'px Trebuchet MS';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('★', steer * 3 * u, -88 * u);
   ctx.restore();
 }
 function renderRival(seg, r) {
@@ -1427,13 +1501,13 @@ function applyShot(name) {
   } else if (name === 'boost') {
     // leading the race at full turbo: flames, speed lines, clear road ahead
     place(498 * SEG, 0.3);
-    G.speed = MAX_SPEED * 1.32; G.boost = 1.8; G.raceTime = 41.7; G.coins = 9;
+    G.speed = MAX_SPEED * 1.32; G.boost = 1.8; G.star = 6; G.raceTime = 41.7; G.coins = 9;
     G.combo = 2; G.comboT = 4;
     placeRivals(
       [-650, -1900, -3400, -5200, -7300, -9700, -12400, -15400, -18800, -22600, -26800],
       [0.55, -0.45, 0.3, -0.55, 0.2, -0.35, 0.5, -0.2, 0.4, -0.5, 0.1]);
     G.rivals[2].spin = 1.4;
-    showBanner('TURBO!', 2);
+    showBanner('STAR TURBO!', 2);
   } else if (name === 'final') {
     // final lap, 2nd, glued to Ruby's slipstream under the fireworks
     place(trackLength * 2.052, -0.15);
